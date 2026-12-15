@@ -294,6 +294,8 @@ protected:
 	QVariantMap mergeMaps(const QVariantMap &base, const QVariantMap &overlay) const;
 	void makeXAxis();
 	void makeYAxis(qsizetype channel_ix);
+	timemsec_t xAxisFirstTick(timemsec_t min, timemsec_t interval) const;
+	timemsec_t xAxisNextTick(timemsec_t t, timemsec_t interval) const;
 
 	void moveSouthFloatingBarBottom(int bottom);
 	QString elidedText(const QString &text, const QFont &font, const QRect &rect);
@@ -315,11 +317,11 @@ protected:
 
 	struct LIBSHVVISU_EXPORT XAxis
 	{
-		enum class LabelScale {MSec, Sec, Min, Hour, Day, Month, Year, Value, Kilo, Mega, Giga};
+		enum class LabelScale {Value, Kilo, Mega, Giga};
 		timemsec_t tickInterval = 0;
 		int subtickEvery = 1;
 		double tickLen = 0.15;
-		LabelScale labelScale = LabelScale::MSec;
+		LabelScale labelScale = LabelScale::Value;
 
 		XAxis();
 		XAxis(timemsec_t t, int se, LabelScale f);
@@ -354,6 +356,7 @@ private:
 	};
 	QList<ZoomRange> m_zoomStack;
 private:
+	timemsec_t xAxisWallTime(timemsec_t t) const;
 	void applyZoomRange(const ZoomRange &r);
 	void pushZoomRange(const ZoomRange &r);
 	void popZoomRange();

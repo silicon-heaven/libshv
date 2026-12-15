@@ -7,13 +7,15 @@
 #include <shv/chainpack/rpcvalue.h>
 
 #include <QAbstractTextDocumentLayout>
-#include <QPainter>
+#include <QDateTime>
 #include <QFontMetrics>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLocale>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPainterPath>
 #include <QSettings>
 
@@ -38,6 +40,25 @@ constexpr int VALUE_NOT_AVAILABLE_Y = std::numeric_limits<int>::max();
 bool isValueNotAvailable(int y)
 {
 	return y == VALUE_NOT_AVAILABLE_Y;
+}
+
+timemsec_t floorMod(timemsec_t a, timemsec_t b)
+{
+	const timemsec_t r = a % b;
+	return r < 0 ? r + b : r;
+}
+
+QFont timelineDateFont(const QFont &font)
+{
+	constexpr double DATE_FONT_SCALE = 0.8;
+	QFont ret = font;
+	if (font.pointSizeF() > 0) {
+		ret.setPointSizeF(font.pointSizeF() * DATE_FONT_SCALE);
+	}
+	else if (font.pixelSize() > 0) {
+		ret.setPixelSize(std::max(1, qRound(font.pixelSize() * DATE_FONT_SCALE)));
+	}
+	return ret;
 }
 }
 
@@ -106,6 +127,7 @@ void Graph::setTimeZone(const QTimeZone &tz)
 {
 	shvDebug() << "set timezone:" << tz.id();
 	m_timeZone = tz;
+	clearGraphCache();
 	emit presentationDirty(QRect());
 }
 
@@ -871,65 +893,73 @@ void Graph::makeXAxis()
 		static constexpr int64_t Day = 24 * Hour;
 		static constexpr int64_t Month = 30 * Day;
 		static constexpr int64_t Year = 365 * Day;
-		static const std::map<int64_t, XAxis> intervals
+		// tick interval -> number of subticks
+		static const std::map<int64_t, int> intervals
 			{
-			 {1 * MSec, {0, 1, XAxis::LabelScale::MSec}},
-			 {2 * MSec, {0, 2, XAxis::LabelScale::MSec}},
-			 {5 * MSec, {0, 5, XAxis::LabelScale::MSec}},
-			 {10 * MSec, {0, 5, XAxis::LabelScale::MSec}},
-			 {20 * MSec, {0, 5, XAxis::LabelScale::MSec}},
-			 {50 * MSec, {0, 5, XAxis::LabelScale::MSec}},
-			 {100 * MSec, {0, 5, XAxis::LabelScale::MSec}},
-			 {200 * MSec, {0, 5, XAxis::LabelScale::MSec}},
-			 {500 * MSec, {0, 5, XAxis::LabelScale::MSec}},
-			 {1 * Sec, {0, 1, XAxis::LabelScale::Sec}},
-			 {2 * Sec, {0, 2, XAxis::LabelScale::Sec}},
-			 {5 * Sec, {0, 5, XAxis::LabelScale::Min}},
-			 {10 * Sec, {0, 5, XAxis::LabelScale::Min}},
-			 {20 * Sec, {0, 5, XAxis::LabelScale::Min}},
-			 {30 * Sec, {0, 3, XAxis::LabelScale::Min}},
-			 {1 * Min, {0, 1, XAxis::LabelScale::Hour}},
-			 {2 * Min, {0, 2, XAxis::LabelScale::Hour}},
-			 {5 * Min, {0, 5, XAxis::LabelScale::Hour}},
-			 {10 * Min, {0, 5, XAxis::LabelScale::Hour}},
-			 {20 * Min, {0, 5, XAxis::LabelScale::Hour}},
-			 {30 * Min, {0, 3, XAxis::LabelScale::Hour}},
-			 {1 * Hour, {0, 1, XAxis::LabelScale::Hour}},
-			 {2 * Hour, {0, 2, XAxis::LabelScale::Hour}},
-			 {3 * Hour, {0, 3, XAxis::LabelScale::Hour}},
-			 {6 * Hour, {0, 6, XAxis::LabelScale::Hour}},
-			 {12 * Hour, {0, 6, XAxis::LabelScale::Hour}},
-			 {1 * Day, {0, 1, XAxis::LabelScale::Day}},
-			 {2 * Day, {0, 2, XAxis::LabelScale::Day}},
-			 {5 * Day, {0, 5, XAxis::LabelScale::Day}},
-			 {10 * Day, {0, 5, XAxis::LabelScale::Day}},
-			 {20 * Day, {0, 5, XAxis::LabelScale::Day}},
-			 {1 * Month, {0, 1, XAxis::LabelScale::Month}},
-			 {3 * Month, {0, 1, XAxis::LabelScale::Month}},
-			 {6 * Month, {0, 1, XAxis::LabelScale::Month}},
-			 {1 * Year, {0, 1, XAxis::LabelScale::Year}},
-			 {2 * Year, {0, 1, XAxis::LabelScale::Year}},
-			 {5 * Year, {0, 1, XAxis::LabelScale::Year}},
-			 {10 * Year, {0, 1, XAxis::LabelScale::Year}},
-			 {20 * Year, {0, 1, XAxis::LabelScale::Year}},
-			 {50 * Year, {0, 1, XAxis::LabelScale::Year}},
-			 {100 * Year, {0, 1, XAxis::LabelScale::Year}},
-			 {200 * Year, {0, 1, XAxis::LabelScale::Year}},
-			 {500 * Year, {0, 1, XAxis::LabelScale::Year}},
-			 {1000 * Year, {0, 1, XAxis::LabelScale::Year}},
+			 {1 * MSec, 1},
+			 {2 * MSec, 2},
+			 {5 * MSec, 5},
+			 {10 * MSec, 5},
+			 {20 * MSec, 5},
+			 {50 * MSec, 5},
+			 {100 * MSec, 5},
+			 {200 * MSec, 5},
+			 {500 * MSec, 5},
+			 {1 * Sec, 1},
+			 {2 * Sec, 2},
+			 {5 * Sec, 5},
+			 {10 * Sec, 5},
+			 {20 * Sec, 5},
+			 {30 * Sec, 3},
+			 {1 * Min, 1},
+			 {2 * Min, 2},
+			 {5 * Min, 5},
+			 {10 * Min, 5},
+			 {20 * Min, 5},
+			 {30 * Min, 3},
+			 {1 * Hour, 1},
+			 {2 * Hour, 2},
+			 {3 * Hour, 3},
+			 {6 * Hour, 6},
+			 {12 * Hour, 6},
+			 {1 * Day, 1},
+			 {2 * Day, 2},
+			 {5 * Day, 5},
+			 {10 * Day, 5},
+			 {20 * Day, 5},
+			 {1 * Month, 1},
+			 {3 * Month, 1},
+			 {6 * Month, 1},
+			 {1 * Year, 1},
+			 {2 * Year, 1},
+			 {5 * Year, 1},
+			 {10 * Year, 1},
+			 {20 * Year, 1},
+			 {50 * Year, 1},
+			 {100 * Year, 1},
+			 {200 * Year, 1},
+			 {500 * Year, 1},
+			 {1000 * Year, 1},
 			 };
 		int tick_units = 5;
-		int tick_px = u2px(tick_units);
-		timemsec_t t1 = posToTime(0);
-		timemsec_t t2 = posToTime(tick_px);
-		int64_t interval = t2 - t1;
+		// the widest label "HH:mm:ss.zzz" plus a gap must fit between two ticks
+		const int label_px = QFontMetrics(m_style.font()).horizontalAdvance(QStringLiteral("00:00:00.000"));
+		int tick_px = std::max(u2px(tick_units), label_px + u2px(2));
+		// round up, posToTime() truncates to msec, which makes the ticks too dense when zoomed in
+		const int axis_px = m_layout.xAxisRect.right() - m_layout.xAxisRect.left();
+		const timemsec_t range_msec = xRangeZoom().interval();
+		int64_t interval = 0;
+		if (axis_px > 0 && range_msec > 0) {
+			interval = static_cast<int64_t>(std::ceil(static_cast<double>(range_msec) * tick_px / axis_px));
+		}
 		if(interval > 0) {
 			auto lb = intervals.lower_bound(interval);
-			if(lb == intervals.end())
+			if (lb == intervals.end()) {
 				lb = --intervals.end();
+			}
 			XAxis &axis = m_state.xAxis;
-			axis = lb->second;
 			axis.tickInterval = lb->first;
+			axis.subtickEvery = lb->second;
 			shvDebug() << "interval:" << axis.tickInterval;
 		}
 		else {
@@ -957,6 +987,40 @@ void Graph::makeXAxis()
 
 		m_state.xAxis.labelScale = XAxis::LabelScale::Value;
 	}
+}
+
+timemsec_t Graph::xAxisWallTime(timemsec_t t) const
+{
+	if (m_model->xAxisType() != GraphModel::XAxisType::Timeline) {
+		return t;
+	}
+#if QT_CONFIG(timezone)
+	const QDateTime dt = QDateTime::fromMSecsSinceEpoch(t, m_timeZone);
+#else
+	const QDateTime dt = QDateTime::fromMSecsSinceEpoch(t);
+#endif
+	return t + dt.offsetFromUtc() * 1000LL;
+}
+
+timemsec_t Graph::xAxisFirstTick(timemsec_t min, timemsec_t interval) const
+{
+	return xAxisNextTick(min - 1, interval);
+}
+
+timemsec_t Graph::xAxisNextTick(timemsec_t t, timemsec_t interval) const
+{
+	// The first tick after t, timeline ticks are aligned to the wall clock of the graph time zone.
+	const timemsec_t next = t - floorMod(xAxisWallTime(t), interval) + interval;
+	const timemsec_t rem = floorMod(xAxisWallTime(next), interval);
+	if (rem == 0) {
+		return next;
+	}
+	// UTC offset has changed (DST), the first aligned time after the change is just before or after next.
+	const timemsec_t back = next - rem;
+	if (back > t && floorMod(xAxisWallTime(back), interval) == 0) {
+		return back;
+	}
+	return back + interval;
 }
 
 void Graph::makeYAxis(qsizetype channel_ix)
@@ -1220,6 +1284,15 @@ void Graph::makeLayout(const QRect &pref_rect)
 
 	QSize graph_size;
 	graph_size.setWidth(pref_rect.width());
+	int x_axis_height = u2px(m_style.xAxisHeight());
+	if (m_model->xAxisType() == GraphModel::XAxisType::Timeline) {
+		// tick + time row + date row
+		const QFontMetrics fm(m_style.font());
+		const QFontMetrics date_fm(timelineDateFont(m_style.font()));
+		const int labels_height = 2 * u2px(m_state.xAxis.tickLen) + fm.height() + date_fm.height() + u2px(0.2);
+		x_axis_height = std::max(x_axis_height, labels_height);
+	}
+
 	int grid_w = graph_size.width();
 	int x_axis_pos = 0;
 	x_axis_pos += u2px(m_style.leftMargin());
@@ -1235,7 +1308,7 @@ void Graph::makeLayout(const QRect &pref_rect)
 	m_layout.miniMapRect.setWidth(grid_w);
 
 	m_layout.xAxisRect = m_layout.miniMapRect;
-	m_layout.xAxisRect.setHeight(u2px(m_style.xAxisHeight()));
+	m_layout.xAxisRect.setHeight(x_axis_height);
 
 	m_layout.cornerCellRect = m_layout.xAxisRect;
 	m_layout.cornerCellRect.setHeight(m_layout.cornerCellRect.height() + m_layout.miniMapRect.height());
@@ -1269,7 +1342,7 @@ void Graph::makeLayout(const QRect &pref_rect)
 		if(i > 0)
 			sum_h_min += u2px(m_style.channelSpacing());
 	}
-	sum_h_min += u2px(m_style.xAxisHeight());
+	sum_h_min += x_axis_height;
 	sum_h_min += u2px(m_style.miniMapHeight());
 	qsizetype h_rest = pref_rect.height();
 	h_rest -= sum_h_min;
@@ -1321,7 +1394,7 @@ void Graph::makeLayout(const QRect &pref_rect)
 	}
 
 	m_layout.xAxisRect.moveTop(widget_height);
-	widget_height += u2px(m_style.xAxisHeight());
+	widget_height += x_axis_height;
 	m_layout.miniMapRect.moveTop(widget_height);
 	widget_height += u2px(m_style.miniMapHeight());
 	widget_height += u2px(m_style.bottomMargin());
@@ -1744,11 +1817,7 @@ void Graph::drawGrid(QPainter *painter, int channel)
 		if (!style.isHideGridHorizontal() && x_axis.tickInterval > 0) {
 			// draw X-axis grid
 			const XRange range = xRangeZoom();
-			timemsec_t t1 = range.min / x_axis.tickInterval;
-			t1 *= x_axis.tickInterval;
-			if(t1 < range.min)
-				t1 += x_axis.tickInterval;
-			for (timemsec_t t = t1; t <= range.max; t += x_axis.tickInterval) {
+			for (timemsec_t t = xAxisFirstTick(range.min, x_axis.tickInterval); t <= range.max; t = xAxisNextTick(t, x_axis.tickInterval)) {
 				int x = timeToPos(t);
 				QPoint p1{x, ch->graphDataGridRect().top()};
 				QPoint p2{x, ch->graphDataGridRect().bottom()};
@@ -1811,126 +1880,114 @@ void Graph::drawXAxis(QPainter *painter)
 	pen.setColor(m_style.colorAxis());
 	painter->setPen(pen);
 
-	if (m_model->xAxisType() == GraphModel::XAxisType::Timeline) {
-		auto s = xRangeZoom().min;
-		QDateTime tm = date_time_tz(s);
-		QString text = tm.toString(QLocale().dateFormat(QLocale::ShortFormat).replace("yy", "yyyy") + " hh:mm:ss");
-		QRect r = fm.boundingRect(text);
-		int inset = u2px(0.2);
-		painter->drawText(m_layout.cornerCellRect.right() - r.width() - inset,
-						  m_layout.cornerCellRect.top() + r.height() + 2 * tick_len - inset, text);
-	}
-
 	painter->setClipRect(m_layout.xAxisRect);
 	painter->drawLine(m_layout.xAxisRect.topLeft(), m_layout.xAxisRect.topRight());
 
 	const XRange range = xRangeZoom();
 	if((axis.subtickEvery > 1) && (axis.tickInterval / axis.subtickEvery > 0)) {
 		timemsec_t subtick_interval = axis.tickInterval / axis.subtickEvery;
-		timemsec_t t0 = range.min / subtick_interval;
-		t0 *= subtick_interval;
-		if(t0 < range.min)
-			t0 += subtick_interval;
-		for (timemsec_t t = t0; t <= range.max; t += subtick_interval) {
+		for (timemsec_t t = xAxisFirstTick(range.min, subtick_interval); t <= range.max; t = xAxisNextTick(t, subtick_interval)) {
 			int x = timeToPos(t);
 			QPoint p1{x, m_layout.xAxisRect.top()};
 			QPoint p2{p1.x(), p1.y() + tick_len};
 			painter->drawLine(p1, p2);
 		}
 	}
-	timemsec_t t1 = range.min / axis.tickInterval;
-	t1 *= axis.tickInterval;
-	if(t1 < range.min)
-		t1 += axis.tickInterval;
-	for (timemsec_t t = t1; t <= range.max; t += axis.tickInterval) {
-		int x = timeToPos(t);
-		QPoint p1{x, m_layout.xAxisRect.top()};
-		QPoint p2{p1.x(), p1.y() + 2*tick_len};
-		painter->drawLine(p1, p2);
-		QString text;
-		switch (axis.labelScale) {
-		case XAxis::LabelScale::MSec:
-			text = QStringLiteral("%1.%2").arg((t / 1000) % 60).arg(t % 1000, 3, 10, QChar('0'));
-			break;
-		case XAxis::LabelScale::Sec:
-			text = QString::number((t / 1000) % 60);
-			break;
-		case XAxis::LabelScale::Min: {
-			QTime tm = date_time_tz(t).time();
-			text = QStringLiteral("%1:%2").arg(tm.minute(), 2, 10, QChar('0')).arg(tm.second(), 2, 10, QChar('0'));
-			break;
+	const timemsec_t t1 = xAxisFirstTick(range.min, axis.tickInterval);
+	if (m_model->xAxisType() == GraphModel::XAxisType::Timeline) {
+		const QFont date_font = timelineDateFont(font);
+		const QFontMetrics date_fm(date_font);
+		QPen date_pen = pen;
+		QColor date_color = date_pen.color();
+		date_color.setAlphaF(date_color.alphaF() * static_cast<decltype(date_color.alphaF())>(0.65));
+		date_pen.setColor(date_color);
+		const QLocale locale;
+		QString date_format = locale.dateFormat(QLocale::ShortFormat);
+		const auto year_pos = date_format.indexOf(QChar('y'));
+		if (year_pos >= 0) {
+			auto year_end = year_pos;
+			while (year_end < date_format.size() && date_format.at(year_end) == QChar('y')) {
+				++year_end;
+			}
+			date_format.replace(year_pos, year_end - year_pos, QStringLiteral("yyyy"));
 		}
-		case XAxis::LabelScale::Hour: {
-			QTime tm = date_time_tz(t).time();
-			text = QStringLiteral("%1:%2").arg(tm.hour()).arg(tm.minute(), 2, 10, QChar('0'));
-			break;
+		const QString time_format = axis.tickInterval < 1000 ? QStringLiteral("HH:mm:ss.zzz") : QStringLiteral("HH:mm:ss");
+		const auto &axis_rect = m_layout.xAxisRect;
+		const int text_top = axis_rect.top() + 2 * tick_len;
+		std::optional<int> last_label_right;
+		auto draw_labels = [&](timemsec_t t, int x, bool move_inside) {
+			const QDateTime dt = date_time_tz(t);
+			const QString time_text = dt.toString(time_format);
+			const QString date_text = locale.toString(dt.date(), date_format);
+			const int time_offset = -fm.horizontalAdvance(time_text) / 2;
+			const int date_offset = -date_fm.horizontalAdvance(date_text) / 2;
+			const QRect time_bounds = fm.tightBoundingRect(time_text).translated(time_offset, 0);
+			const QRect date_bounds = date_fm.tightBoundingRect(date_text).translated(date_offset, 0);
+			const QRect label_bounds = time_bounds.united(date_bounds);
+			const int min_x = axis_rect.left() - label_bounds.left();
+			const int max_x = axis_rect.right() - label_bounds.right();
+			if (x < min_x || x > max_x) {
+				if (!move_inside) {
+					return;
+				}
+				x = std::max(min_x, std::min(x, max_x));
+			}
+			if (last_label_right && x + label_bounds.left() <= *last_label_right) {
+				return;
+			}
+			painter->setFont(font);
+			painter->drawText(QPoint{x + time_offset, text_top + fm.ascent()}, time_text);
+			painter->setFont(date_font);
+			painter->setPen(date_pen);
+			painter->drawText(QPoint{x + date_offset, text_top + fm.height() + date_fm.ascent()}, date_text);
+			painter->setPen(pen);
+			last_label_right = x + label_bounds.right();
+		};
+		for (timemsec_t t = t1; t <= range.max; t = xAxisNextTick(t, axis.tickInterval)) {
+			const int x = timeToPos(t);
+			painter->drawLine(QPoint{x, axis_rect.top()}, QPoint{x, text_top});
+			draw_labels(t, x, false);
 		}
-		case XAxis::LabelScale::Day: {
-			QDate dt = date_time_tz(t).date();
-			text = QStringLiteral("%1/%2").arg(dt.month()).arg(dt.day(), 2, 10, QChar('0'));
-			break;
+		if (!last_label_right) {
+			// no label fits, move the first tick label inside or show at least the axis start
+			const timemsec_t t = t1 <= range.max ? t1 : range.min;
+			draw_labels(t, timeToPos(t), true);
 		}
-		case XAxis::LabelScale::Month: {
-			QDate dt = date_time_tz(t).date();
-			text = QStringLiteral("%1-%2").arg(dt.year()).arg(dt.month(), 2, 10, QChar('0'));
-			break;
-		}
-		case XAxis::LabelScale::Year: {
-			QDate dt = date_time_tz(t).date();
-			text = QStringLiteral("%1").arg(dt.year());
-			break;
-		}
-		case XAxis::LabelScale::Value: {
-			text = QStringLiteral("%1").arg(t);
-			break;
-		}
-		case XAxis::LabelScale::Kilo: {
-			text = QStringLiteral("%1").arg(t / 1000);
-			break;
-		}
-		case XAxis::LabelScale::Mega: {
-			text = QStringLiteral("%1").arg(t / 1000000);
-			break;
-		}
-		case XAxis::LabelScale::Giga: {
-			text = QStringLiteral("%1").arg(t / 1000000000);
-			break;
-		}
-		}
-		QRect r = fm.boundingRect(text);
-		int inset = u2px(0.2);
-		r.adjust(-inset, -inset, inset, inset);
-		r.moveTopLeft(p2 + QPoint{-r.width() / 2, 0});
-		painter->drawText(r, text);
 	}
-	{
+	else {
+		for (timemsec_t t = t1; t <= range.max; t = xAxisNextTick(t, axis.tickInterval)) {
+			int x = timeToPos(t);
+			QPoint p1{x, m_layout.xAxisRect.top()};
+			QPoint p2{p1.x(), p1.y() + 2*tick_len};
+			painter->drawLine(p1, p2);
+			QString text;
+			switch (axis.labelScale) {
+			case XAxis::LabelScale::Value: {
+				text = QStringLiteral("%1").arg(t);
+				break;
+			}
+			case XAxis::LabelScale::Kilo: {
+				text = QStringLiteral("%1").arg(t / 1000);
+				break;
+			}
+			case XAxis::LabelScale::Mega: {
+				text = QStringLiteral("%1").arg(t / 1000000);
+				break;
+			}
+			case XAxis::LabelScale::Giga: {
+				text = QStringLiteral("%1").arg(t / 1000000000);
+				break;
+			}
+			}
+			QRect r = fm.boundingRect(text);
+			int inset = u2px(0.2);
+			r.adjust(-inset, -inset, inset, inset);
+			r.moveTopLeft(p2 + QPoint{-r.width() / 2, 0});
+			painter->drawText(r, text);
+		}
+
 		QString text;
 		switch (axis.labelScale) {
-		case XAxis::LabelScale::MSec:
-			text = QStringLiteral("sec.msec");
-			break;
-		case XAxis::LabelScale::Sec:
-			text = QStringLiteral("sec");
-			break;
-		case XAxis::LabelScale::Min:
-			text = QStringLiteral("min:sec");
-			break;
-		case XAxis::LabelScale::Hour: {
-			text = QStringLiteral("hour:min");
-			break;
-		}
-		case XAxis::LabelScale::Day: {
-			text = QStringLiteral("month/day");
-			break;
-		}
-		case XAxis::LabelScale::Month: {
-			text = QStringLiteral("year-month");
-			break;
-		}
-		case XAxis::LabelScale::Year: {
-			text = QStringLiteral("year");
-			break;
-		}
 		case XAxis::LabelScale::Value: {
 			text = m_model->xAxisUnits();
 			break;
