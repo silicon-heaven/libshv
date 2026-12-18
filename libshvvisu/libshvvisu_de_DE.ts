@@ -583,6 +583,10 @@
         <source>Message</source>
         <translation type="unfinished">Nachricht</translation>
     </message>
+    <message>
+        <source>Copy to clipboard</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>shv::visu::toast::ToastWidget</name>
