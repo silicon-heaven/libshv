@@ -53,12 +53,23 @@ void ToastWidget::showToast(const ToastMessage &msg)
 	int height = fm.boundingRect(0, 0, width(), 0, Qt::TextWordWrap, msg.message()).height();
 	setFixedHeight(height + 20);
 
-	m_timer->start(msg.durationSecs() * 1000);
+	m_persistent = msg.durationSecs() <= 0;
+	if (!m_persistent) {
+		m_timer->start(msg.durationSecs() * 1000);
+	}
+	else {
+		m_timer->stop();
+	}
 
 	m_animation->setDuration(ANIMATION_DURATION);
 	m_animation->setStartValue(0.0);
 	m_animation->setEndValue(1.0);
 	m_animation->start();
+}
+
+bool ToastWidget::isPersistent() const
+{
+	return m_persistent;
 }
 
 void ToastWidget::dismissToast()
