@@ -25,8 +25,20 @@ void ToastsWidget::addToast(const ToastMessage &toast_message)
 	static constexpr int FIRST_TOAST_POSITION = 0;
 
 	if (ui->mainLayout->count() >= MAX_VISIBLE_TOASTS) {
-		auto *oldest_toast = qobject_cast<ToastWidget*>(ui->mainLayout->itemAt(ui->mainLayout->count() -1)->widget());
-		deleteToastWidget(oldest_toast);
+		// toasts are ordered newest first, evict the oldest timed toast,
+		// persistent toasts are evicted only if there is no timed one
+		ToastWidget *toast_to_evict = nullptr;
+		for (int i = ui->mainLayout->count() - 1; i >= 0; i--) {
+			auto *toast = qobject_cast<ToastWidget*>(ui->mainLayout->itemAt(i)->widget());
+			if (!toast->isPersistent()) {
+				toast_to_evict = toast;
+				break;
+			}
+		}
+		if (!toast_to_evict) {
+			toast_to_evict = qobject_cast<ToastWidget*>(ui->mainLayout->itemAt(ui->mainLayout->count() - 1)->widget());
+		}
+		deleteToastWidget(toast_to_evict);
 	}
 
 	auto *toast = new ToastWidget(this);

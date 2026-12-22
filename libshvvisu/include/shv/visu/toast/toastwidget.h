@@ -26,6 +26,7 @@ public:
 	explicit ToastWidget(QWidget *parent = nullptr);
 
 	void showToast(const ToastMessage &msg);
+	bool isPersistent() const;
 
 	Q_SIGNAL void toastClosed();
 
@@ -35,6 +36,7 @@ private:
 
 	QPropertyAnimation *m_animation;
 	QTimer *m_timer;
+	bool m_persistent = false;
 
 	Ui::ToastWidget *ui;
 };

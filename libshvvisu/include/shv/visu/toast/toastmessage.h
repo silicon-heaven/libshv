@@ -12,6 +12,9 @@ class LIBSHVVISU_EXPORT ToastMessage
 {
 public:
 	enum class MessageType {Info, Success, Warning, Error};
+	static constexpr int DURATION_FOREVER = -1;
+	static constexpr int DURATION_TEMPORARY_SECS = 10;
+
 	static QColor toastMessageTypeToColor(MessageType type);
 	static void setMessageTypeColor(MessageType type, const QColor &color, bool dark_theme);
 	static QString toastMessageTypeToString(MessageType type);
@@ -28,7 +31,7 @@ private:
 	QString m_message;
 	MessageType m_type = MessageType::Info;
 	QDateTime m_creationTimestamp;
-	int m_duration_secs;
+	int m_duration_secs = DURATION_TEMPORARY_SECS;
 };
 
 }
