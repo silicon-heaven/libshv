@@ -910,11 +910,12 @@ void GraphWidget::wheelEvent(QWheelEvent *event)
 	bool is_zoom_on_slider = isMouseAboveMiniMapSlider(pos);
 	bool is_zoom_on_graph = (event->modifiers() == Qt::ControlModifier) && posToChannel(pos) >= 0;
 	static constexpr int ZOOM_STEP = 10;
+	// Qt reports wheel angles in eighths of a degree; one wheel step is 15 degrees
+	static constexpr int WHEEL_ANGLE_DELTA_PER_STEP = 120;
 	if(is_zoom_on_slider) {
 		Graph *gr = graph();
 		double deg = event->angleDelta().y();
-		// 120 deg ~ 1/20 of range
-		timemsec_t dt = static_cast<timemsec_t>(deg * static_cast<double>(gr->xRangeZoom().interval()) / 120 / ZOOM_STEP);
+		timemsec_t dt = static_cast<timemsec_t>(deg * static_cast<double>(gr->xRangeZoom().interval()) / WHEEL_ANGLE_DELTA_PER_STEP / ZOOM_STEP);
 		XRange r = gr->xRangeZoom();
 		r.min += dt;
 		r.max -= dt;
@@ -928,8 +929,7 @@ void GraphWidget::wheelEvent(QWheelEvent *event)
 	if(is_zoom_on_graph) {
 		Graph *gr = graph();
 		double deg = event->angleDelta().y();
-		// 120 deg ~ 1/20 of range
-		timemsec_t dt = static_cast<timemsec_t>(deg * static_cast<double>(gr->xRangeZoom().interval()) / 120 / ZOOM_STEP);
+		timemsec_t dt = static_cast<timemsec_t>(deg * static_cast<double>(gr->xRangeZoom().interval()) / WHEEL_ANGLE_DELTA_PER_STEP / ZOOM_STEP);
 		XRange r = gr->xRangeZoom();
 		double ratio = 0.5;
 		// shift new zoom to center it horizontally on the mouse position
@@ -943,6 +943,34 @@ void GraphWidget::wheelEvent(QWheelEvent *event)
 		}
 		event->accept();
 		return;
+	}
+
+	if (event->modifiers() == Qt::NoModifier && posToChannel(pos).has_value()) {
+		auto *gr = graph();
+		const auto xr = gr->xRange();
+		auto r = gr->xRangeZoom();
+		if (r.interval() > 0 && r.interval() < xr.interval()) {
+			const auto pixel_delta = event->pixelDelta();
+			const auto angle_delta = event->angleDelta();
+			timemsec_t dt;
+			if (!pixel_delta.isNull()) {
+				const int delta = pixel_delta.x() != 0 ? pixel_delta.x() : pixel_delta.y();
+				dt = gr->posToTime(pos.x() - delta) - gr->posToTime(pos.x());
+			}
+			else {
+				const int delta = angle_delta.x() != 0 ? angle_delta.x() : angle_delta.y();
+				// One wheel step scrolls by a tenth of the visible range.
+				dt = static_cast<timemsec_t>(-static_cast<double>(delta) * static_cast<double>(r.interval()) / WHEEL_ANGLE_DELTA_PER_STEP / ZOOM_STEP);
+			}
+			dt = std::clamp(dt, xr.min - r.min, xr.max - r.max);
+			r.min += dt;
+			r.max += dt;
+			gr->setXRangeZoom(r);
+			hideCrossHair();
+			update();
+			event->accept();
+			return;
+		}
 	}
 
 	Super::wheelEvent(event);
